@@ -79,7 +79,8 @@ class ToolContext:
 
 
 def money(cents: int) -> str:
-    return f"${cents / 100:,.2f}"
+    # Free services exist (table reservations, trial classes, diagnostics); "$0.00" reads like a mistake.
+    return "Free" if cents == 0 else f"${cents / 100:,.2f}"
 
 
 # --------------------------------------------------------------------------- shared rules

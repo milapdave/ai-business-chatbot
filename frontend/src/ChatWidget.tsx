@@ -6,9 +6,9 @@ import { RichText } from "./RichText";
 const STORAGE_KEY = "chatbot.conversation_id";
 const MAX_CHARS = 2000;
 
-type Props = { businessName: string; welcome: string; suggestions: string[]; embedded?: boolean };
+type Props = { businessName: string; logo: string; welcome: string; suggestions: string[]; embedded?: boolean };
 
-export function ChatWidget({ businessName, welcome, suggestions, embedded = false }: Props) {
+export function ChatWidget({ businessName, logo, welcome, suggestions, embedded = false }: Props) {
   const [open, setOpen] = useState(embedded);
   const [conversationId, setConversationId] = useState<string | null>(() => localStorage.getItem(STORAGE_KEY));
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -125,7 +125,7 @@ export function ChatWidget({ businessName, welcome, suggestions, embedded = fals
   return (
     <section className={`chat ${embedded ? "chat--embedded" : ""}`} aria-label={`${businessName} assistant`}>
       <header className="chat__header">
-        <div className="chat__avatar" aria-hidden>✿</div>
+        <div className="chat__avatar" aria-hidden>{logo || "✿"}</div>
         <div className="chat__title">
           <strong>{businessName}</strong>
           <span className="chat__status">

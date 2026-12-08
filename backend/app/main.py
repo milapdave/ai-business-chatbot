@@ -100,7 +100,11 @@ def public_config(db: Session = Depends(dbmod.get_db), s: Settings = Depends(get
         "phone": biz["phone"],
         "hours": hours_text(biz),
         "welcome_message": biz["welcome_message"],
-        "suggestions": ["Book a haircut tomorrow", "What services do you offer?", "Order shampoo for pickup", "Where is my order?"],
+        "logo": biz["logo"],
+        "hero_title": biz["hero_title"],
+        "hero_text": biz["hero_text"],
+        "highlights": biz["highlights"],
+        "suggestions": biz["suggestions"] or ["What services do you offer?", "Book an appointment", "Where is my order?"],
         "demo_login": {"email": s.admin_email, "password": s.admin_password} if s.demo_mode else None,
     }
 

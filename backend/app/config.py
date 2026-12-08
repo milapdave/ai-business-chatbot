@@ -15,7 +15,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
-    business_name: str = "Bloom Salon & Spa"  # initial value; editable in the admin panel
+    # Industry template loaded on first start: salon, clinic, restaurant, gym or repair.
+    # Everything it sets can be changed later in the admin panel.
+    starter_template: str = "salon"
     business_timezone: str = "UTC"
     database_url: str = "sqlite:///./chatbot.db"
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

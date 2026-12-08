@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import Setting
+from .templates import DEFAULT_TEMPLATE, get_template, template_business
 
 
 class BusinessSettings(BaseModel):
@@ -23,6 +24,30 @@ class BusinessSettings(BaseModel):
     max_days_ahead: int = Field(ge=1, le=365)
     notify_email: EmailStr | None = None  # owner's email for new booking / order alerts
     extra_instructions: str = Field(default="", max_length=2000)  # extra rules for the AI
+
+    # Public website and chat
+    industry: str = Field(default="custom", max_length=40)  # template this setup started from
+    logo: str = Field(default="✿", max_length=4)
+    hero_title: str = Field(default="", max_length=120)
+    hero_text: str = Field(default="", max_length=400)
+    highlights: list[tuple[str, str]] = Field(default_factory=list, max_length=6)  # (bold part, rest)
+    suggestions: list[str] = Field(default_factory=list, max_length=6)  # quick-reply buttons in the chat
+
+    @field_validator("suggestions")
+    @classmethod
+    def _suggestions(cls, v: list[str]) -> list[str]:
+        v = [s.strip() for s in v if s.strip()]
+        if any(len(s) > 80 for s in v):
+            raise ValueError("each suggestion must be 80 characters or fewer")
+        return v
+
+    @field_validator("highlights")
+    @classmethod
+    def _highlights(cls, v: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        v = [(a.strip(), b.strip()) for a, b in v if a.strip()]
+        if any(len(a) + len(b) > 100 for a, b in v):
+            raise ValueError("each highlight must be 100 characters or fewer")
+        return v
 
     @field_validator("closed_weekdays")
     @classmethod
@@ -46,19 +71,9 @@ class BusinessSettings(BaseModel):
 
 
 def defaults() -> dict:
-    return BusinessSettings(
-        business_name=get_settings().business_name,
-        tagline="Salon · Spa · Shop",
-        address="12 Harbour Street, Springfield",
-        phone="+1 555 010 2000",
-        welcome_message="Hi! I'm the virtual assistant. I can book or change appointments, place product orders and answer questions. What can I do for you today?",
-        opening_hour=9,
-        closing_hour=18,
-        closed_weekdays=[6],
-        concurrent_capacity=2,
-        min_lead_minutes=60,
-        max_days_ahead=90,
-    ).model_dump(mode="json")
+    """Settings before the owner saves anything: the starter industry template."""
+    tid = get_settings().starter_template
+    return BusinessSettings(**template_business(tid if get_template(tid) else DEFAULT_TEMPLATE)).model_dump(mode="json")
 
 
 def get_business(db: Session) -> dict:

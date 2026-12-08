@@ -19,17 +19,115 @@ type Biz = {
   max_days_ahead: number;
   notify_email: string | null;
   extra_instructions: string;
+  industry: string;
+  logo: string;
+  hero_title: string;
+  hero_text: string;
+  highlights: [string, string][];
+  suggestions: string[];
 };
+
+type Template = { id: string; label: string; summary: string; logo: string; business_name: string; services: string[]; products: number };
+type TemplateList = { current: string; demo_mode: boolean; blocked: string | null; templates: Template[] };
+
+/** Highlights are edited one per line as "Bold part | rest of the line". */
+const highlightsToText = (h: [string, string][]) => h.map(([a, b]) => (b ? `${a} | ${b}` : a)).join("\n");
+const textToHighlights = (t: string): [string, string][] =>
+  t
+    .split("\n")
+    .map((line) => line.split("|"))
+    .filter(([a]) => a.trim())
+    .map(([a, ...rest]) => [a.trim(), rest.join("|").trim()]);
+
+function IndustryTemplates() {
+  const { data, error } = useLoad<TemplateList>(() => get("/templates"), []);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+
+  if (error) return <ErrorNote error={error} />;
+  if (!data) return <div className="skeleton" />;
+
+  const apply = async (t: Template) => {
+    const what = data.demo_mode
+      ? `Switch the demo to "${t.label}" (${t.business_name})?\n\nThis replaces the business details, website text, services, products and all sample customers, bookings, orders and chats.`
+      : `Set up your business from the "${t.label}" template?\n\nThis replaces your business details, website text, services and products. Customers and chats are kept.`;
+    if (!window.confirm(what)) return;
+    setBusy(t.id);
+    setApplyError(null);
+    try {
+      await send("POST", `/templates/${t.id}/apply`);
+      // Reload so the sidebar, dashboard and every page pick up the new business.
+      window.location.hash = "#/admin";
+      window.location.reload();
+    } catch (e: any) {
+      setApplyError(e.message);
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <h2>Industry template</h2>
+      <p className="muted">
+        {data.demo_mode
+          ? "Show each client a demo for their own kind of business. One click switches the website, chat assistant, catalogue and sample data."
+          : "Start a new business from a ready-made setup, then adjust anything below and in Catalog."}
+      </p>
+      {data.blocked && <div className="note">{data.blocked}</div>}
+      <ErrorNote error={applyError} />
+      <div className="templates">
+        {data.templates.map((t) => {
+          const current = t.id === data.current;
+          return (
+            <article key={t.id} className={`template ${current ? "is-current" : ""}`}>
+              <div className="template__head">
+                <span className="template__logo" aria-hidden="true">
+                  {t.logo}
+                </span>
+                <div>
+                  <h3>{t.label}</h3>
+                  <p className="muted">{t.business_name}</p>
+                </div>
+              </div>
+              <p className="template__summary">{t.summary}</p>
+              <p className="template__meta">
+                {t.services.slice(0, 3).join(" · ")}
+                {t.services.length > 3 ? " …" : ""}
+                <br />
+                {t.services.length} services · {t.products} products
+              </p>
+              {current ? (
+                <span className="badge badge--confirmed">In use</span>
+              ) : (
+                <button type="button" className="btn btn--sm" disabled={!!busy || !!data.blocked} onClick={() => apply(t)}>
+                  {busy === t.id ? "Switching…" : "Use this template"}
+                </button>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 export function SettingsPage(_: AdminProps) {
   const { data, error } = useLoad<{ settings: Biz; email_configured: boolean; demo_mode: boolean }>(() => get("/settings"), []);
   const [f, setF] = useState<Biz | null>(null);
+  const [suggestionsText, setSuggestionsText] = useState("");
+  const [highlightsText, setHighlightsText] = useState("");
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [demoMsg, setDemoMsg] = useState<string | null>(null);
 
+  const fill = (b: Biz) => {
+    setF(b);
+    setSuggestionsText(b.suggestions.join("\n"));
+    setHighlightsText(highlightsToText(b.highlights));
+  };
+
   useEffect(() => {
-    if (data) setF(data.settings);
+    if (data) fill(data.settings);
   }, [data]);
 
   if (error) return <ErrorNote error={error} />;
@@ -44,8 +142,13 @@ export function SettingsPage(_: AdminProps) {
     e.preventDefault();
     setSaveError(null);
     try {
-      const r = await send("PUT", "/settings", { ...f, notify_email: f.notify_email || null });
-      setF(r.settings);
+      const r = await send("PUT", "/settings", {
+        ...f,
+        notify_email: f.notify_email || null,
+        suggestions: suggestionsText.split("\n"),
+        highlights: textToHighlights(highlightsText),
+      });
+      fill(r.settings);
       setSaved(true);
     } catch (err: any) {
       setSaveError(err.message);
@@ -61,6 +164,7 @@ export function SettingsPage(_: AdminProps) {
   return (
     <>
       <PageHeader title="Settings" sub="Your business details and booking rules. The assistant uses these straight away." />
+      <IndustryTemplates />
       <form className="settings" onSubmit={submit}>
         <section className="panel">
           <h2>Business</h2>
@@ -89,6 +193,52 @@ export function SettingsPage(_: AdminProps) {
               Chat welcome message
               <textarea rows={2} value={f.welcome_message} onChange={(e) => set("welcome_message", e.target.value)} />
             </label>
+          </div>
+        </section>
+
+        <section className="panel">
+          <h2>Website & chat</h2>
+          <div className="form">
+            <div className="form-row form-row--logo">
+              <label>
+                Logo symbol
+                <input value={f.logo} maxLength={4} onChange={(e) => set("logo", e.target.value)} />
+              </label>
+              <label>
+                Headline
+                <input value={f.hero_title} maxLength={120} onChange={(e) => set("hero_title", e.target.value)} />
+              </label>
+            </div>
+            <label>
+              Intro text
+              <textarea rows={2} maxLength={400} value={f.hero_text} onChange={(e) => set("hero_text", e.target.value)} />
+            </label>
+            <div className="form-row">
+              <label>
+                Highlights
+                <textarea
+                  rows={4}
+                  value={highlightsText}
+                  onChange={(e) => {
+                    setHighlightsText(e.target.value);
+                    setSaved(false);
+                  }}
+                />
+                <small>One per line, up to 6: bold part | rest, e.g. "Book online | in seconds"</small>
+              </label>
+              <label>
+                Chat suggestion buttons
+                <textarea
+                  rows={4}
+                  value={suggestionsText}
+                  onChange={(e) => {
+                    setSuggestionsText(e.target.value);
+                    setSaved(false);
+                  }}
+                />
+                <small>One per line, up to 6. Shown as quick replies when the chat opens.</small>
+              </label>
+            </div>
           </div>
         </section>
 

@@ -4,7 +4,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.business import BusinessSettings
 from app.models import Notification, Product
+from app.seed import DEMO_CUSTOMERS
+from app.templates import TEMPLATES, template_business
 from app.tools import run_tool
 
 from .conftest import make_ctx
@@ -234,6 +237,59 @@ def test_settings_change_business_rules(client, auth, db, settings):
     slots = run_tool(ctx, "check_availability", {"service_id": 1, "date": "2026-12-09"})["available_start_times"]
     assert slots[0] == "10:00"
     assert client.get("/api/config").json()["business_name"] == "Glow Studio"
+
+
+@pytest.mark.parametrize("tid", list(TEMPLATES))
+def test_every_template_is_valid_and_bookable(tid):
+    t = TEMPLATES[tid]
+    biz = BusinessSettings(**template_business(tid))  # raises if any field is invalid
+    open_minutes = (biz.closing_hour - biz.opening_hour) * 60
+    assert all(minutes <= open_minutes for _, _, minutes, _ in t["services"])
+    assert len({sku for sku, *_ in t["products"]}) == len(t["products"])
+    names = {name for name, _, _ in DEMO_CUSTOMERS}
+    assert all(name in names for name, _, _ in t["chats"])
+    assert sum(1 for *_, followup in t["chats"] if followup) == 1
+    assert len(biz.suggestions) == 4 and len(biz.highlights) == 4
+
+
+@pytest.mark.parametrize("tid", list(TEMPLATES))
+def test_template_switches_whole_demo(tid, client, auth, db, monkeypatch, settings):
+    monkeypatch.setattr(settings, "demo_mode", True)
+    client.put("/api/admin/settings", headers=auth, json={**client.get("/api/admin/settings", headers=auth).json()["settings"], "notify_email": "boss@test.example"})
+
+    r = client.post(f"/api/admin/templates/{tid}/apply", headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["customers"] == 8 and r.json()["orders"] == 12 and r.json()["bookings"] > 10
+
+    t = TEMPLATES[tid]
+    cfg = client.get("/api/config").json()
+    assert cfg["business_name"] == t["settings"]["business_name"]
+    assert cfg["hero_title"] == t["site"]["hero_title"] and cfg["suggestions"] == t["site"]["suggestions"]
+    assert [s["name"] for s in client.get("/api/admin/services", headers=auth).json()["services"]] == [s[0] for s in t["services"]]
+    current = client.get("/api/admin/settings", headers=auth).json()["settings"]
+    assert current["industry"] == tid and current["notify_email"] == "boss@test.example"  # owner's alert email survives
+
+    followup = client.get("/api/admin/chats?followup=true", headers=auth).json()["chats"]
+    assert len(followup) == 1 and followup[0]["handoff_reason"] == next(c[2] for c in t["chats"] if c[2])
+    assert client.get("/api/admin/templates", headers=auth).json()["current"] == tid
+
+
+def test_template_on_live_setup_only_before_first_booking(client, auth, db, settings):
+    assert client.post("/api/admin/templates/nope/apply", headers=auth).status_code == 404
+    listed = client.get("/api/admin/templates", headers=auth).json()
+    assert listed["blocked"] is None and listed["current"] == "salon" and len(listed["templates"]) == len(TEMPLATES)
+
+    r = client.post("/api/admin/templates/gym/apply", headers=auth)
+    assert r.status_code == 200 and "customers" not in r.json()  # no sample data outside demo mode
+    ctx = make_ctx(db, settings)
+    services = run_tool(ctx, "list_services", {})["services"]
+    assert services[0]["name"] == "Free Trial Class" and services[0]["price"] == "Free"
+
+    run_tool(ctx, "save_customer_details", ALICE)
+    assert run_tool(ctx, "create_booking", {"service_id": services[1]["id"], "start_time": "2026-12-08T10:00"})["ok"]
+    assert client.get("/api/admin/templates", headers=auth).json()["blocked"]
+    assert client.post("/api/admin/templates/salon/apply", headers=auth).status_code == 409
+    assert client.get("/api/config").json()["business_name"] == "Pulse Fitness Studio"
 
 
 def test_demo_data_only_in_demo_mode(client, auth, db, settings, monkeypatch):

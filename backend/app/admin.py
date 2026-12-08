@@ -16,6 +16,7 @@ from .business import BusinessSettings, get_business, save_business
 from .config import Settings, get_settings
 from .db import get_db
 from .models import AdminUser, Booking, Conversation, Customer, Notification, Order, Product, Service, utcnow
+from .templates import TEMPLATES
 from .tools import (
     ToolError,
     announce_booking,
@@ -546,3 +547,47 @@ def demo_data(db: Session = Depends(get_db), s: Settings = Depends(get_settings)
     from .seed import load_demo_data
 
     return load_demo_data(db, business_now(s), reset=True)
+
+
+# --------------------------------------------------------------------------- industry templates
+
+
+def _template_blocker(db: Session, s: Settings) -> str | None:
+    """Why a template can't be applied right now (None if it can)."""
+    if s.demo_mode:
+        return None
+    if db.query(Booking).first() or db.query(Order).first():
+        return "Templates replace your services and products, so they can only be used before the first booking or order."
+    return None
+
+
+@router.get("/templates", dependencies=auth)
+def list_templates(db: Session = Depends(get_db), s: Settings = Depends(get_settings)):
+    return {
+        "current": get_business(db)["industry"],
+        "demo_mode": s.demo_mode,
+        "blocked": _template_blocker(db, s),
+        "templates": [
+            {
+                "id": tid,
+                "label": t["label"],
+                "summary": t["summary"],
+                "logo": t["site"]["logo"],
+                "business_name": t["settings"]["business_name"],
+                "services": [name for name, *_ in t["services"]],
+                "products": len(t["products"]),
+            }
+            for tid, t in TEMPLATES.items()
+        ],
+    }
+
+
+@router.post("/templates/{template_id}/apply", dependencies=auth)
+def use_template(template_id: str, db: Session = Depends(get_db), s: Settings = Depends(get_settings)):
+    if template_id not in TEMPLATES:
+        raise HTTPException(404, "Unknown template")
+    if reason := _template_blocker(db, s):
+        raise HTTPException(409, reason)
+    from .seed import apply_template
+
+    return apply_template(db, template_id, business_now(s), with_demo_data=s.demo_mode)

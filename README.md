@@ -59,7 +59,26 @@ npm run dev
 - Admin panel: http://localhost:5173/#/admin (demo login `admin@example.com` / `admin123`, shown on the
   sign-in page while `DEMO_MODE=true`)
 
-**Tests:** `cd backend` then `python -m pytest -q` (39 tests, no API key needed).
+**Tests:** `cd backend` then `python -m pytest -q` (50 tests, no API key needed).
+
+## Industry templates
+
+One app, five ready-made businesses. **Settings → Industry template → Use this template** switches
+the website text, chat welcome and suggestion buttons, business hours, services, products, AI rules
+and (in demo mode) all sample bookings, orders and chats:
+
+| Template | Example business | Bookings are… | Products are… |
+|---|---|---|---|
+| `salon` | Bloom Salon & Spa | haircuts, colour, massage, facials | hair and skin care |
+| `clinic` | BrightSmile Dental Clinic | check-ups, whitening, fillings, emergencies | dental care products |
+| `restaurant` | Olive & Ember | table reservations (free), tasting menu | takeaway dishes |
+| `gym` | Pulse Fitness Studio | free trial class, personal training | supplements, class packs |
+| `repair` | FixPoint Repairs | screen and battery repairs, free diagnostic | phone and laptop accessories |
+
+Show a dentist the clinic, a restaurant owner the restaurant, all from the same link. Set
+`STARTER_TEMPLATE` to choose the industry on first start (useful on hosts that reset the database
+on restart). Outside demo mode a template can only be applied before the first booking or order,
+because it replaces the catalogue. Add your own in `backend/app/templates.py`.
 
 ## Demo script for a client (5 minutes)
 
@@ -75,7 +94,8 @@ npm run dev
 7. In **Settings**, close the business on Saturdays and save. Ask the chat for Saturday: it says
    you're closed. Change a price in **Services & products**: the chat quotes the new price at once.
 
-*Settings → Reload sample data* resets the demo between clients.
+*Settings → Reload sample data* resets the demo between clients. Before the call, pick the
+client's industry under *Settings → Industry template*.
 
 ## Email alerts (optional)
 
@@ -106,7 +126,8 @@ backend/app/
   notify.py      owner alerts + emails
   business.py    business settings edited in the admin panel
   auth.py        admin passwords (PBKDF2) and sessions
-  seed.py        starting catalogue + demo data
+  templates.py   industry templates (salon, clinic, restaurant, gym, repair)
+  seed.py        starting catalogue, template switching + demo data
 frontend/src/
   ChatWidget.tsx website chat;  admin/  the admin panel
 ```

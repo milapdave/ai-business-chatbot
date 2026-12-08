@@ -49,6 +49,10 @@ export type PublicConfig = {
   phone: string;
   hours: string;
   welcome_message: string;
+  logo: string;
+  hero_title: string;
+  hero_text: string;
+  highlights: [string, string][];
   suggestions: string[];
   demo_login: { email: string; password: string } | null;
 };

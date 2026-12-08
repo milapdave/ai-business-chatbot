@@ -5,39 +5,54 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from .business import get_business
+from .business import BusinessSettings, get_business, save_business
 from .db import Base
-from .tools import to_utc
 from .models import Booking, Conversation, Customer, Message, Notification, Order, OrderItem, Product, Service
+from .templates import DEFAULT_TEMPLATE, get_template, template_business
+from .tools import money, to_utc
+
+DIGITAL_STOCK = 999  # products stocked at this level or above are digital (gift cards, class packs)
 
 
-def money(cents: int) -> str:
-    return f"${cents / 100:,.2f}"
+def _active_template(db: Session) -> dict:
+    return get_template(get_business(db)["industry"]) or get_template(DEFAULT_TEMPLATE)
 
-SERVICES = [
-    ("Haircut & Style", "Wash, precision cut and blow-dry.", 45, 4500),
-    ("Hair Colour", "Full colour with gloss treatment.", 120, 11000),
-    ("Swedish Massage", "Relaxing full-body massage.", 60, 7500),
-    ("Classic Facial", "Cleanse, exfoliate, mask and moisturise.", 50, 6500),
-    ("Manicure", "Shape, cuticle care and polish.", 30, 3000),
-]
 
-PRODUCTS = [
-    ("SHAMP-01", "Argan Repair Shampoo", "Sulfate-free shampoo, 300 ml.", 1800, 40),
-    ("COND-01", "Argan Repair Conditioner", "Deep conditioner, 300 ml.", 1900, 35),
-    ("OIL-01", "Lavender Massage Oil", "Organic massage oil, 100 ml.", 2400, 20),
-    ("MASK-01", "Hydrating Clay Mask", "Weekly face mask, 75 ml.", 2200, 15),
-    ("GIFT-50", "Gift Card $50", "Digital gift card, emailed instantly.", 5000, 999),
-]
+def _add_catalog(db: Session, t: dict) -> None:
+    db.add_all(Service(name=n, description=d, duration_minutes=m, price_cents=p) for n, d, m, p in t["services"])
+    db.add_all(Product(sku=s, name=n, description=d, price_cents=p, stock=q) for s, n, d, p, q in t["products"])
 
 
 def init_db(engine, db: Session) -> None:
     Base.metadata.create_all(bind=engine)
+    t = _active_template(db)
     if not db.query(Service).first():
-        db.add_all(Service(name=n, description=d, duration_minutes=m, price_cents=p) for n, d, m, p in SERVICES)
+        db.add_all(Service(name=n, description=d, duration_minutes=m, price_cents=p) for n, d, m, p in t["services"])
     if not db.query(Product).first():
-        db.add_all(Product(sku=s, name=n, description=d, price_cents=p, stock=q) for s, n, d, p, q in PRODUCTS)
+        db.add_all(Product(sku=s, name=n, description=d, price_cents=p, stock=q) for s, n, d, p, q in t["products"])
     db.commit()
+
+
+def apply_template(db: Session, template_id: str, now: datetime, with_demo_data: bool) -> dict:
+    """Switch the business to an industry template: details, website text, services and products.
+
+    With demo data (demo mode) every customer, booking, order and chat is replaced with matching samples.
+    Without it, callers must make sure there are no bookings or orders yet: the old catalogue is deleted."""
+    t = get_template(template_id)
+    if t is None:
+        raise KeyError(template_id)
+    keep_email = get_business(db)["notify_email"]
+    if with_demo_data:
+        for model in (Notification, Message, Conversation, OrderItem, Order, Booking, Customer):
+            db.query(model).delete()
+    db.query(Service).delete()
+    db.query(Product).delete()
+    _add_catalog(db, t)
+    save_business(db, BusinessSettings(**template_business(template_id), notify_email=keep_email))  # commits
+    result = {"template": template_id, "business_name": t["settings"]["business_name"]}
+    if with_demo_data:
+        result |= load_demo_data(db, now)
+    return result
 
 
 # --------------------------------------------------------------------------- demo data
@@ -53,42 +68,10 @@ DEMO_CUSTOMERS = [
     ("Ethan Brooks", "ethan.brooks@example.com", "+15550101008"),
 ]
 
-DEMO_CHATS = [
-    (
-        "Emma Johnson",
-        [
-            ("user", "Hi, can I book a haircut on Friday afternoon?"),
-            ("assistant", "Of course! On Friday I have **14:00**, **15:30** and **16:00** free for a Haircut & Style ($45, 45 min). Which works best?"),
-            ("user", "15:30 please. Emma Johnson, emma.johnson@example.com, 555 010 1001"),
-            ("assistant", "You're booked for **Haircut & Style** on Friday at 15:30. A confirmation email is on its way. See you then!"),
-        ],
-        None,
-    ),
-    (
-        "Liam Patel",
-        [
-            ("user", "Do you sell the argan shampoo? I'd like 2 for pickup"),
-            ("assistant", "Yes, the **Argan Repair Shampoo** is $18.00 and in stock. 2 bottles for pickup comes to **$36.00**. Shall I place the order?"),
-            ("user", "Yes"),
-            ("assistant", "Done! Your order is placed for pickup. We'll email you when it's ready."),
-        ],
-        None,
-    ),
-    (
-        "Sofia Garcia",
-        [
-            ("user", "I had a colour done last week and I'm not happy with it. I want a refund."),
-            ("assistant", "I'm really sorry to hear that, Sofia. I've passed this to our team and someone will contact you within one business day to make it right."),
-        ],
-        "Unhappy with last week's hair colour, asking for a refund.",
-    ),
-]
-
-
 def _clear_activity(db: Session) -> None:
     for model in (Notification, Message, Conversation, OrderItem, Order, Booking, Customer):
         db.query(model).delete()
-    stock = {sku: qty for sku, _, _, _, qty in PRODUCTS}
+    stock = {sku: qty for sku, _, _, _, qty in _active_template(db)["products"]}
     for p in db.query(Product).all():
         if p.sku in stock:
             p.stock = stock[p.sku]
@@ -103,8 +86,9 @@ def load_demo_data(db: Session, now: datetime, reset: bool = False) -> dict:
         _clear_activity(db)
     rng = random.Random(42)
     biz = get_business(db)
+    chats = _active_template(db)["chats"]
     services = db.query(Service).filter_by(active=True).all()
-    products = db.query(Product).filter(Product.active.is_(True), Product.sku != "GIFT-50").all()
+    products = db.query(Product).filter(Product.active.is_(True), Product.stock < DIGITAL_STOCK).all()
 
     customers = []
     for i, (name, email, phone) in enumerate(DEMO_CUSTOMERS):
@@ -159,7 +143,7 @@ def load_demo_data(db: Session, now: datetime, reset: bool = False) -> dict:
 
     by_name = {c.name: c for c in customers}
     handoff_chat = ""
-    for n, (name, msgs, handoff) in enumerate(DEMO_CHATS):
+    for n, (name, msgs, handoff) in enumerate(chats):
         conv = Conversation(
             id=f"demo-chat-{n + 1}-{rng.randint(10000, 99999)}",
             customer=by_name[name],
@@ -185,10 +169,11 @@ def load_demo_data(db: Session, now: datetime, reset: bool = False) -> dict:
         (o.created_at, "order_created", f"New order: {money(o.total_cents)} ({o.fulfillment})", f"{o.customer.name} · ref {o.reference}", f"orders?ref={o.reference}")
         for o in sorted(orders, key=lambda o: o.created_at)[-3:]
     ]
-    soph = by_name["Sofia Garcia"]
-    events.append((to_utc(now - timedelta(hours=13)), "handoff", "Customer asked for a person", f"{soph.name} ({soph.email}, {soph.phone}): {DEMO_CHATS[2][2]}", f"chats/{handoff_chat}"))
+    follow_name, _, follow_reason = next(c for c in chats if c[2])
+    fc = by_name[follow_name]
+    events.append((to_utc(now - timedelta(hours=13)), "handoff", "Customer asked for a person", f"{fc.name} ({fc.email}, {fc.phone}): {follow_reason}", f"chats/{handoff_chat}"))
     for i, (at, kind, title, body, link) in enumerate(sorted(events, key=lambda e: e[0])):
         db.add(Notification(kind=kind, title=title, body=body, link=link, created_at=at, read=i < len(events) - 4))
     db.commit()
-    return {"customers": len(customers), "bookings": len(bookings), "orders": len(orders), "chats": len(DEMO_CHATS)}
+    return {"customers": len(customers), "bookings": len(bookings), "orders": len(orders), "chats": len(chats)}
 
